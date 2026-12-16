@@ -10,7 +10,7 @@ SIEM, au pare-feu ni aux clés d'API.
 
 > Projet académique — TEK-UP University, ING-5 SSIR (2026/2027).
 > Modules « L'art de la protection du secret » et « Cyber OPS ».
-> Auteures : **Abir Touaiti** et **Douaa Ben Mbarek**.
+> Auteures : **Abir Touaiti** 
 
 ---
 
