@@ -1,0 +1,4 @@
+mcp>=1.2,<2        # 2.x renomme FastMCP -> MCPServer : on reste en 1.x tant que le code utilise mcp.server.fastmcp
+httpx>=0.27
+python-dotenv>=1.0
+pytest>=8.0

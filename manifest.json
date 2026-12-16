@@ -1,0 +1,21 @@
+{
+  "manifest_version": "0.3",
+  "name": "soc-threat-intel",
+  "display_name": "SOC Threat Intelligence",
+  "version": "1.0.0",
+  "description": "Serveur MCP : alertes Wazuh enrichies (MITRE ATT&CK), réputation IP (VirusTotal + AbuseIPDB), extraction d'IoC.",
+  "author": { "name": "Abir" },
+  "server": {
+    "type": "python",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "C:\\Users\\abirt\\Desktop\\mcp-soc-server\\venv\\Scripts\\python.exe",
+      "args": ["C:\\Users\\abirt\\Desktop\\mcp-soc-server\\server.py"],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

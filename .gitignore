@@ -1,0 +1,19 @@
+# Secrets - never commit
+.env
+*.pem
+*.key
+
+# Local data and build artifacts
+*.db
+*.sqlite
+*.mcpb
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Editor
+.vscode/
