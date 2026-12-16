@@ -77,6 +77,13 @@ def _format_intel(intel: dict) -> str:
                     f"{vt['harmless']} sain(s)" + ("".join(f" | {e}" for e in extras)) + "\n")
         else:
             out += "  - VirusTotal : IP inconnue de VirusTotal\n"
+    otx = intel.get("sources", {}).get("otx")
+    if otx and otx.get("pulse_count"):
+        names = ", ".join(otx.get("pulse_names") or [])
+        out += (f"  - AlienVault OTX : {otx['pulse_count']} pulse(s) communautaire(s)"
+                + (f" ({mark_untrusted(names, 120)})" if names else "")
+                + (f" | pays {otx['country']}" if otx.get("country") else "")
+                + " [contexte, hors verdict]\n")
     for src, kind in intel.get("errors", {}).items():
         out += f"  - {src} indisponible ({kind})\n"
     return out

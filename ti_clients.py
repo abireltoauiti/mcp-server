@@ -28,6 +28,7 @@ log = logging.getLogger("soc.ti")
 
 VT_IP_URL = "https://www.virustotal.com/api/v3/ip_addresses/{ip}"
 ABUSEIPDB_CHECK_URL = "https://api.abuseipdb.com/api/v2/check"
+OTX_IP_URL = "https://otx.alienvault.com/api/v1/indicators/IPv4/{ip}/general"
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -188,6 +189,16 @@ class AbuseResult:
     last_reported_at: str | None = None
 
 
+@dataclass(frozen=True)
+class OTXResult:
+    """AlienVault OTX : contexte communautaire (pulses). N'entre JAMAIS dans le calcul du verdict."""
+    pulse_count: int = 0
+    pulse_names: tuple[str, ...] = ()
+    reputation: int | None = None
+    country: str | None = None
+    asn: str | None = None
+
+
 # --------------------------------------------------------------------------- client de base
 @dataclass(frozen=True)
 class Policy:
@@ -323,6 +334,29 @@ class AbuseIPDBClient(_TIClient):
         )
 
 
+class OTXClient(_TIClient):
+    name = "otx"
+
+    def _headers(self) -> dict[str, str]:
+        return {"X-OTX-API-KEY": self._api_key or "", "Accept": "application/json"}
+
+    async def check_ip(self, ip: str) -> OTXResult:
+        safe_ip = str(parse_ip(ip))  # reparsée : impossible d'injecter un chemin dans l'URL
+        data = await self._get_json(OTX_IP_URL.format(ip=safe_ip), not_found_ok=True)
+        if data is None:
+            return OTXResult()
+        pulse = data.get("pulse_info") or {}
+        pulses = pulse.get("pulses") or []
+        names = tuple((_clean(p.get("name"), 60) or "?") for p in pulses[:3])
+        return OTXResult(
+            pulse_count=_int(pulse.get("count")) or len(pulses),
+            pulse_names=names,
+            reputation=_int(data.get("reputation"), None),
+            country=_clean(data.get("country_name"), 40),
+            asn=_clean(data.get("asn"), 40),
+        )
+
+
 # --------------------------------------------------------------------------- service d'agrégation
 MALICIOUS_THRESHOLD = 75
 SUSPICIOUS_THRESHOLD = 25
@@ -334,8 +368,9 @@ class ThreatIntelService:
         vt: VirusTotalClient,
         abuse: AbuseIPDBClient,
         http: httpx.AsyncClient | None = None,
+        otx: "OTXClient | None" = None,
     ):
-        self._vt, self._abuse, self._http = vt, abuse, http
+        self._vt, self._abuse, self._http, self._otx = vt, abuse, http, otx
 
     @classmethod
     def from_settings(cls, settings, http: httpx.AsyncClient | None = None) -> "ThreatIntelService":
@@ -352,7 +387,12 @@ class ThreatIntelService:
             # AbuseIPDB : quota journalier ; on se limite aussi à un rythme raisonnable par minute.
             RateLimiter(60, settings.abuseipdb_per_day),
         )
-        return cls(vt, abuse, http)
+        # OTX optionnel : construit seulement si une clé est fournie dans le .env
+        otx = (
+            OTXClient(settings.otx_api_key, http, RateLimiter(60, settings.otx_per_day or 1000))
+            if settings.otx_api_key else None
+        )
+        return cls(vt, abuse, http, otx=otx)
 
     async def aclose(self) -> None:
         if self._http is not None:
@@ -373,10 +413,12 @@ class ThreatIntelService:
                 "cacheable": False, "note": "IP non routable : aucune requête externe effectuée.",
             }
 
-        names = ("virustotal", "abuseipdb")
-        results = await asyncio.gather(
-            self._vt.check_ip(str(ip)), self._abuse.check_ip(str(ip)), return_exceptions=True
-        )
+        tasks = [self._vt.check_ip(str(ip)), self._abuse.check_ip(str(ip))]
+        names = ["virustotal", "abuseipdb"]
+        if self._otx is not None:  # OTX optionnel : contexte uniquement, jamais dans le verdict
+            tasks.append(self._otx.check_ip(str(ip)))
+            names.append("otx")
+        results = await asyncio.gather(*tasks, return_exceptions=True)
 
         sources: dict[str, dict] = {}
         errors: dict[str, str] = {}
@@ -390,6 +432,8 @@ class ThreatIntelService:
                 log.error("%s: erreur interne (%s)", name, type(res).__name__)
             else:
                 sources[name] = asdict(res)
+                if isinstance(res, OTXResult):
+                    continue  # OTX enrichit le contexte mais ne pèse jamais sur le score
                 comp = res.confidence if isinstance(res, AbuseResult) else res.score()
                 if comp is not None:
                     components.append(comp)
@@ -405,7 +449,8 @@ class ThreatIntelService:
             score, verdict = None, "unknown"
 
         # On ne met en cache (24h) que des résultats propres : jamais un échec de quota ou réseau.
-        real_errors = [k for k, v in errors.items() if v != "not_configured"]
+        # OTX est une source de contexte : son indisponibilité ne doit pas empêcher la mise en cache.
+        real_errors = [k for k, v in errors.items() if v != "not_configured" and k != "otx"]
         return {
             **base, "verdict": verdict, "score": score, "sources": sources, "errors": errors,
             "cacheable": bool(sources) and not real_errors,
